@@ -406,6 +406,7 @@ export const api = {
   frameGen: wrap<[string], FrameGen>("frame_gen"),
   fgFallbackInstall: wrap<[string, string[]], Job>("fg_fallback_install"),
   fgFallbackRemove: wrap<[string], FrameGen>("fg_fallback_remove"),
+  runtimeStatus: wrap<[string], LaunchStatus | null>("runtime_status"),
   launchStatus: wrap<[string], LaunchStatus>("launch_status"),
   gameStarted: wrap<[string], LaunchStatus | null>("game_started"),
   gameStopped: wrap<[string], boolean>("game_stopped"),

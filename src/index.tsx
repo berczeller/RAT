@@ -115,7 +115,7 @@ function useRat(setTab: (t: string) => void) {
     (async () => {
       try {
         await loadOverview();
-        const gl = await api.listGames(true);
+        const gl = await api.listGames(false);
         if (!mounted.current) return;
         setGames(gl);
         const runningApp = (Router as any)?.MainRunningApp?.appid;
@@ -131,15 +131,25 @@ function useRat(setTab: (t: string) => void) {
       }
     })();
     // while a game runs, the launch banner follows it (renderer, API) without the user doing anything
-    const t = setInterval(() => {
+    let polling = false;
+    const t = setInterval(async () => {
       const k = keyRef.current;
-      if (k && !watcher.timer && document.visibilityState !== "hidden") {
-        api
-          .gameDetail(k)
-          .then((det) => mounted.current && det.game.key === keyRef.current && (det.running || dRef.current?.running) && setD(det))
-          .catch(() => {});
+      if (!k || polling || watcher.timer || document.visibilityState === "hidden") return;
+      polling = true;
+      try {
+        const session = await api.runtimeStatus(k);
+        if (!mounted.current || k !== keyRef.current || watcher.timer) return;
+        if (!!session !== dRef.current?.running) {
+          await loadDetail(k);
+        } else if (session) {
+          setD((prev) => prev?.game.key === k ? { ...prev, session } : prev);
+        }
+      } catch {
+        // Retry on the next tick.
+      } finally {
+        polling = false;
       }
-    }, 6000);
+    }, 10000);
     return () => {
       mounted.current = false;
       clearInterval(t);

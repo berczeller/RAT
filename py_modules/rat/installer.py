@@ -205,9 +205,10 @@ class Manager:
     # --- games ----------------------------------------------------------------------------------------------------
 
     def games(self, refresh: bool = False) -> list[dict]:
+        settings = self.settings()
         if refresh or self._games is None or time.time() - self._games_t > 120:
             g = steam.games()
-            for c in self.settings()["custom_games"]:
+            for c in settings["custom_games"]:
                 if Path(c["folder"]).is_dir():
                     g.append({"appid": None, "name": c["name"], "folder": c["folder"], "custom": True,
                               "key": c["key"], "fully_installed": True})
@@ -217,7 +218,7 @@ class Manager:
             self._games_t = time.time()
         out = []
         for g in self._games:
-            rec = self.record_for(g)
+            rec = self.record_for(g, settings)
             out.append(dict(g, installed=rec.get("title") if rec else None,
                             active=rec.get("active") if rec else None))
         return out
@@ -300,9 +301,9 @@ class Manager:
                 return d
         return None
 
-    def record_for(self, g: dict) -> dict | None:
+    def record_for(self, g: dict, settings: dict | None = None) -> dict | None:
         """The install record of a game, looked up cheaply (override, then previously known record dir)."""
-        s = self.settings()
+        s = settings if settings is not None else self.settings()
         cand = []
         ov = s["overrides"].get(g["key"], {}).get("exe_dir")
         if ov:
@@ -426,7 +427,7 @@ class Manager:
             "tunable": bool(rec) and live,
             "preserve_swapchain": SWAPCHAIN_ENV[0] in self.extra_env(key),
             "profile": prof,
-            "session": self.launch_status(key) if running_pid else None,
+            "session": self.launch_status(key, running_pid) if running_pid else None,
             "has_clipboard": bool(self.settings().get("clipboard")),
         }
 
@@ -1255,9 +1256,8 @@ class Manager:
                          if kind == "optiscaler" else ("dxgi.dll" if kind == "d4r" else None)),
                "route": None}
         backup_root = exe / REC_DIR / "backup"
-        # top-level folders that do not exist yet: removed whole on uninstall (logs and caches inside included)
-        tops = {rel.split("/")[0] for _, rel in files if "/" in rel}
-        rec["created_dirs"] = sorted(t for t in tops if not (exe / t).exists())
+        parents = {d for _, rel in files for d in Path(rel).parents if d.parts}
+        rec["created_dirs"] = sorted(d.as_posix() for d in parents if not (exe / d).exists())
         total = len(files)
         try:
             for i, (src, rel) in enumerate(files):
@@ -1292,23 +1292,16 @@ class Manager:
             self._write_record(exe, rec)   # whatever got in is recorded, so it can be removed again
         return rec
 
-    def _top_files(self, exe: Path, rec: dict) -> set[str]:
-        """Files below exe that are not in folders RAT created (those are removed whole)."""
-        out = set()
-        skip = {REC_DIR} | set(rec.get("created_dirs", []))
-        for d, files in steam.walk(exe, depth=3, skip=set()):
-            rel_d = d.relative_to(exe)
-            if rel_d.parts and rel_d.parts[0] in skip:
-                continue
-            for f in files:
-                out.add((rel_d / f).as_posix())
-        return out
+    def _installer_files(self, exe: Path) -> set[str]:
+        """Include files downloaded inside d4r so cleanup can remove them individually."""
+        return {(d / f).relative_to(exe).as_posix()
+                for d, files in steam.walk(exe, depth=3, skip={REC_DIR}) for f in files}
 
     def _run_d4r_installer(self, exe: Path, rec: dict, options: dict, job: Job) -> None:
         script = exe / "install.sh"
         if not script.exists():
             return   # releases that bundle NVIDIA's files have no installer step
-        before = self._top_files(exe, rec)
+        before = self._installer_files(exe)
         args = ["--yes"]
         help_text = ""
         try:
@@ -1322,8 +1315,8 @@ class Manager:
         code, tail = run_streaming([which("bash") or "/bin/bash", str(script)] + args, cwd=exe,
                                    on_line=lambda l: (job.log(l), setattr(job, "message", l[:200])), timeout=7200,
                                    should_cancel=job.cancelled)
-        new = sorted(self._top_files(exe, rec) - before - set(rec.get("files", [])))
-        if new:   # files the installer added outside the d4r folder: removed with the rest on uninstall
+        new = sorted(self._installer_files(exe) - before - set(rec.get("files", [])))
+        if new:
             rec["files"] = rec.get("files", []) + new
         # install.sh may have rewritten files RAT copied in: re-hash so uninstall still recognises them as RAT's
         hashes = rec.setdefault("hashes", {})
@@ -1410,17 +1403,17 @@ class Manager:
                     p.unlink()
             for rel in RUNTIME_FILES.get(rec.get("kind"), []):
                 (exe / rel).unlink(missing_ok=True)
-            for d in rec.get("created_dirs", []):
-                if _rel_ok(d) and (exe / d).is_dir():
-                    shutil.rmtree(exe / d, ignore_errors=True)
-            # empty folders the install made inside existing ones
-            for rel in sorted({str(Path(r).parent) for r in rec.get("files", []) if "/" in r}, key=len, reverse=True):
-                d = exe / rel
-                try:
-                    if d.is_dir() and not any(d.iterdir()):
-                        d.rmdir()
-                except OSError:
-                    pass
+            created = set(rec.get("created_dirs", []))
+            runtime = {"d4r": "d4r/d4r_nvngx.log", "optiscaler": "D3D12_Optiscaler/cache.bin"}.get(rec.get("kind"))
+            if runtime and runtime.split("/")[0] in created and runtime not in rec.get("files", []):
+                (exe / runtime).unlink(missing_ok=True)
+            # Only empty directories can be removed. Updates and user files must survive.
+            for rel in sorted(created, key=len, reverse=True):
+                if _rel_ok(rel):
+                    try:
+                        (exe / rel).rmdir()
+                    except OSError:
+                        pass
             for rel, b in rec.get("backups", {}).items():
                 src = exe / b
                 if rel.lower() in {u.lower() for u in game_updated}:
@@ -1859,13 +1852,14 @@ class Manager:
 
     # --- launch status (banner in the panel, HUD toast when a game starts) --------------------------------------------
 
-    def launch_status(self, key: str) -> dict:
+    def launch_status(self, key: str, pid: int | None = None) -> dict:
         """What runs in the game: injector, upscaler (native or spoofed, name, version, model, API), frame
         generation, ReShade and HDR. Used for the in-panel banner and the boot HUD."""
         g = self.game(key)
         exe, _ = self.exe_dir(g)
         rec = read_json(rec_file(exe), None) if exe else None
-        pid = self.running_pid(g)
+        if pid is None:
+            pid = self.running_pid(g)
         prof = self.game_profile(g)
         live_api = peinfo.running_api(pid) if pid else None
         api = live_api or prof.get("api")

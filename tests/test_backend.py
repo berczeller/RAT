@@ -10,10 +10,12 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "py_modules"))
@@ -128,6 +130,66 @@ class Base(unittest.TestCase):
     def run_job(self, fn):
         job = Job("test")
         return fn(job), job
+
+
+class TestStability(Base):
+    def test_large_library_reads_settings_once_and_reuses_scan(self):
+        games = [{"appid": str(i)} for i in range(500)]
+        with patch.object(steam, "games", return_value=games) as scan, \
+                patch.object(self.m, "settings", wraps=self.m.settings) as settings:
+            self.assertEqual(len(self.m.games(True)), 500)
+            settings.assert_called_once()
+            self.assertEqual(len(self.m.games()), 500)
+            scan.assert_called_once()
+
+    def test_running_detail_scans_processes_once(self):
+        with patch.object(self.m, "running_pid", return_value=987654) as lookup:
+            self.assertTrue(self.m.detail("1001")["session"]["running"])
+            lookup.assert_called_once()
+
+    def test_foreground_write_blocks_job_start(self):
+        jobs = self.m.jobs
+        attempting = threading.Event()
+        started = threading.Event()
+
+        def install():
+            attempting.set()
+            jobs.start("Install", lambda job: started.set())
+
+        with jobs.write_access():
+            thread = threading.Thread(target=install)
+            thread.start()
+            self.assertTrue(attempting.wait(2))
+            self.assertFalse(started.wait(0.1))
+        thread.join(2)
+        self.assertTrue(started.wait(2))
+
+    def test_profile_handoff_and_busy_guard(self):
+        jobs = self.m.jobs
+        started = threading.Event()
+        release = threading.Event()
+
+        def setup(job):
+            started.set()
+            release.wait(3)
+
+        try:
+            with jobs.write_access():
+                jobs.start("Profile", setup)
+                self.assertFalse(started.wait(0.1))
+            self.assertTrue(started.wait(2))
+            with self.assertRaises(UserError):
+                with jobs.write_access():
+                    self.fail("Writer entered during setup")
+        finally:
+            release.set()
+
+    def test_failed_write_releases_access(self):
+        with self.assertRaises(ValueError):
+            with self.m.jobs.write_access():
+                raise ValueError()
+        with self.m.jobs.write_access():
+            self.assertFalse(self.m.jobs.busy())
 
 
 class TestVdfSteam(Base):
@@ -246,6 +308,18 @@ class TestLaunchOptions(unittest.TestCase):
 
 
 class TestOptiScalerInstall(Base):
+    def test_uninstall_keeps_updates_and_user_files_in_created_folder(self):
+        self.install()
+        folder = self.win64 / "D3D12_Optiscaler"
+        dll = folder / "D3D12Core.dll"
+        dll.write_bytes(b"GAME-PATCH")
+        user = folder / "user.txt"
+        user.write_text("keep")
+        self.run_job(lambda j: self.m._uninstall(self.m.game("1001"), j))
+        self.assertEqual(dll.read_bytes(), b"GAME-PATCH")
+        self.assertEqual(user.read_text(), "keep")
+
+
     def install(self, choice=None, files=None):
         self.store("optiscaler", "v0.9.4", files or self.opti_files(), "optiscaler")
         if choice:

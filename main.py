@@ -38,9 +38,8 @@ def _idle(fn):
     setup...) runs, so two writers never edit the same files or records at once."""
     @functools.wraps(fn)
     def wrapper(self, *args):
-        if self.manager.jobs.busy():
-            raise UserError("Busy: wait for the running task to finish, then try again.")
-        return fn(self, *args)
+        with self.manager.jobs.write_access():
+            return fn(self, *args)
     return wrapper
 
 
@@ -82,6 +81,7 @@ class Plugin:
         return self.manager.detail(str(key))
 
     @_result
+    @_idle
     def set_exe_dir(self, key, path):
         self.manager.set_exe_dir(str(key), path)
         return self.manager.detail(str(key))
@@ -91,6 +91,7 @@ class Plugin:
         return self.manager.add_custom_game(folder)
 
     @_result
+    @_idle
     def remove_custom_game(self, key):
         self.manager.remove_custom_game(str(key))
         return True
@@ -123,6 +124,7 @@ class Plugin:
         return self.manager.import_file(path)
 
     @_result
+    @_idle
     def remove_source(self, source_id):
         self.manager.remove_source(source_id)
         return True
@@ -187,6 +189,7 @@ class Plugin:
         return self.manager.read_configs(str(key))
 
     @_result
+    @_idle
     def write_config_value(self, key, path, section, name, value):
         return self.manager.write_config_value(str(key), path, section, name, value)
 
@@ -229,6 +232,12 @@ class Plugin:
     # --- launch status / boot HUD ---------------------------------------------------------------------------------
 
     @_result
+    def runtime_status(self, key):
+        key = str(key)
+        pid = self.manager.running_pid(self.manager.game(key))
+        return self.manager.launch_status(key, pid) if pid else None
+
+    @_result
     def launch_status(self, key):
         return self.manager.launch_status(str(key))
 
@@ -253,10 +262,12 @@ class Plugin:
         return self.manager.reshade.effect_params(str(key), str(file))
 
     @_result
+    @_idle
     def reshade_set_param(self, key, file, name, values):
         return self.manager.reshade.set_param(str(key), str(file), str(name), values)
 
     @_result
+    @_idle
     def reshade_param_defaults(self, key, file, action):
         if action == "save":
             return self.manager.reshade.save_param_defaults(str(key), str(file))
@@ -284,6 +295,7 @@ class Plugin:
         return self.manager.reshade.start_install_packages([str(k) for k in keys or []])
 
     @_result
+    @_idle
     def reshade_remove_package(self, key):
         self.manager.reshade.remove_package(str(key))
         return self.manager.reshade.packages()
@@ -302,10 +314,12 @@ class Plugin:
         return self.manager.reshade.preset_effects(str(key))
 
     @_result
+    @_idle
     def reshade_toggle_effect(self, key, effect, enabled):
         return self.manager.reshade.toggle_effect(str(key), str(effect), bool(enabled))
 
     @_result
+    @_idle
     def reshade_set_compositor(self, key, effect=None, apply_now=False):
         return self.manager.reshade.set_compositor(str(key), effect or None, bool(apply_now))
 
@@ -338,6 +352,7 @@ class Plugin:
         return self.manager.renodx.export_settings(str(key))
 
     @_result
+    @_idle
     def hdr_import(self, key, path):
         return self.manager.renodx.import_settings(str(key), str(path))
 
@@ -362,6 +377,7 @@ class Plugin:
         return self.manager.profiles.clipboard()
 
     @_result
+    @_idle
     def profile_paste(self, key):
         return self.manager.profiles.paste(str(key))
 
@@ -370,6 +386,7 @@ class Plugin:
         return self.manager.profiles.candidates(str(key))
 
     @_result
+    @_idle
     def profile_from_game(self, key, source_key):
         return self.manager.profiles.apply_from_game(str(key), str(source_key))
 
@@ -382,6 +399,7 @@ class Plugin:
         return self.manager.profiles.list_files()
 
     @_result
+    @_idle
     def profile_import(self, key, path):
         return self.manager.profiles.import_file(str(key), str(path))
 

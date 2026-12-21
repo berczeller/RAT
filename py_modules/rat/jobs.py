@@ -10,6 +10,7 @@ import threading
 import time
 import traceback
 import uuid
+from contextlib import contextmanager
 from typing import Any, Callable
 
 from .util import CancelledError, UserError, log
@@ -107,7 +108,15 @@ class Job:
 class Jobs:
     def __init__(self):
         self.current: Job | None = None
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+
+    @contextmanager
+    def write_access(self):
+        # Applying a profile can start a follow-up job on this same thread.
+        with self._lock:
+            if self.busy():
+                raise UserError("Busy: wait for the running task to finish, then try again.")
+            yield
 
     def busy(self) -> bool:
         return bool(self.current and self.current.state == "running")
@@ -122,6 +131,9 @@ class Jobs:
 
         def run():
             try:
+                # Wait for the calling profile to finish its foreground writes.
+                with self._lock:
+                    job.started = time.time()
                 job.result = fn(job)
                 job.state = "done"
                 job.progress = 1.0
@@ -140,7 +152,12 @@ class Jobs:
             finally:
                 job.finished = time.time()
 
-        threading.Thread(target=run, name=f"rat-{job.id}", daemon=True).start()
+        try:
+            threading.Thread(target=run, name=f"rat-{job.id}", daemon=True).start()
+        except Exception:
+            with self._lock:
+                self.current = None
+            raise
         return job.snapshot()
 
     def cancel(self) -> bool:
