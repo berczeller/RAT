@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.1.1] - 2026-12-21
+
+### Fixed
+- Uninstall preserves updated binaries and unrelated files inside folders RAT created.
+- Game file edits and background jobs take turns, including setup jobs started by profiles.
+
+### Changed
+- Opening the panel reuses the Steam library scan for up to two minutes. Refresh still forces a scan.
+- RAT reads settings once per game list and checks running games every ten seconds while the panel is visible.
+- Loading game details reuses the process ID for the launch banner.
+
 ## [1.1.0] - 2026-11-20
 
 ### Changed
@@ -46,5 +57,6 @@ All notable changes to this project are documented here. The format follows [Kee
 - Game profiles.
 - The launch status HUD.
 
+[1.1.1]: https://github.com/berczeller/RAT/releases/tag/1.1.1
 [1.1.0]: https://github.com/berczeller/RAT/releases/tag/1.1.0
 [1.0.0]: https://github.com/berczeller/RAT/commits/1777915

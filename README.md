@@ -88,7 +88,7 @@ Developed on an AMD Radeon RX 9070 XT (MINISFORUM BD775i SE, Ryzen 7 7745HX) dri
 ## Install
 
 1. Install [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader).
-2. Download `RAT-1.1.0.zip` from [Releases](https://github.com/berczeller/RAT/releases/latest) and copy it to the device. `SHA256SUMS.txt` next to it has its checksum.
+2. Download `RAT-1.1.1.zip` from [Releases](https://github.com/berczeller/RAT/releases/latest) and copy it to the device. `SHA256SUMS.txt` next to it has its checksum.
 3. In Game Mode, open **Decky → Settings → General**, enable **Developer mode**, then pick the zip in **Developer → Install plugin from ZIP file**.
 4. Open the Quick Access menu (**···**) and pick **RAT (Radical Advanced Tools)**.
 
